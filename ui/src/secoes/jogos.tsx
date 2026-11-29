@@ -198,7 +198,7 @@ function CartaoJogo({
         </p>
       )}
 
-      <div className="grid gap-x-6 border-t border-[var(--zs-line)] pt-1 md:grid-cols-3">
+      <div className="grid gap-x-6 border-t border-[var(--zs-line)] pt-1 md:grid-cols-2 xl:grid-cols-4">
         <Chave
           id={`${base}-vigiar`}
           rotulo="Prender ao abrir"
@@ -214,9 +214,16 @@ function CartaoJogo({
           aoMudar={(v) => aoMudar({ ...jogo, borda: v })}
         />
         <Chave
+          id={`${base}-nascimento`}
+          rotulo="Nascer sem moldura"
+          dica="tira a legenda dentro da criação: o clique para de deslocar"
+          valor={jogo.nascimento}
+          aoMudar={(v) => aoMudar({ ...jogo, nascimento: v })}
+        />
+        <Chave
           id={`${base}-cliente`}
           rotulo="Cliente exato"
-          dica="para jogo que nasce travado num tamanho"
+          dica="plano B: prende pela área de jogo, sem tocar no estilo"
           valor={jogo.alinhar_cliente}
           aoMudar={(v) => aoMudar({ ...jogo, alinhar_cliente: v })}
         />

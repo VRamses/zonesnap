@@ -150,7 +150,8 @@ A página tem quatro seções, escolhidas na coluna da esquerda:
   zona escrita com o tamanho que vai receber. Abaixo ficam os sete layouts em
   miniatura, com o nome embaixo de cada um, o espaço entre zonas e o painel
   `Arrastar`, com a prévia e a tecla que libera o encaixe.
-- **Jogos**: um cartão por perfil, com tamanho, posição, os três interruptores,
+- **Jogos**: um cartão por perfil, com tamanho, posição, os quatro interruptores
+  (`Vigiar`, `Barra de título`, `Cliente exato` e `Nascer sem moldura`),
   `Prender agora`, `Soltar`, `Remover` e o aviso do `.ini` do jogo, com o botão
   `Corrigir o .ini`. No fim da seção fica o painel do modo vídeo, com o atalho e o
   botão que esconde ou traz de volta a moldura do navegador.
@@ -164,8 +165,10 @@ fato: `agora: janela 2300x1440, área de jogo 2300x1440`. São duas medidas porq
 são duas coisas: a janela é o retângulo que o Windows posiciona, a área de jogo é
 o que sobra dela depois da moldura. Com a barra de título ligada sobram 6 pixels
 de largura e 29 de altura, e é essa diferença que faz o jogo parecer menor do que
-a zona. `Prender agora` grava o que estiver pendente antes de encaixar, então o
-tamanho que ele aplica é o que está escrito na tela, não o do arquivo antigo.
+a zona. Com `Nascer sem moldura` ligado as duas medidas saem iguais desde a
+abertura do jogo, e é isso que alinha o clique. `Prender agora` grava o que
+estiver pendente antes de encaixar, então o tamanho que ele aplica é o que está
+escrito na tela, não o do arquivo antigo.
 
 O que você muda na interface fica pendente até clicar em `Salvar`, no rodapé; aí
 o `config.json` é reescrito e o encaixe passa a usar os valores novos.
@@ -197,6 +200,15 @@ Da 0.6.1 em diante:
 - se a interface parar de atender por mais de 4 segundos, uma linha aparece no
   `zonesnap.log` dizendo em que passo ela parou e qual thread estava com a
   configuração. É a primeira coisa a olhar se voltar a acontecer.
+
+Da 0.7.0 em diante a espera saiu de dentro da configuração:
+
+- o `estado` que a interface lê a cada meio segundo não pergunta mais nada sobre
+  janela de outro programa com a configuração na mão. Ele copia o que precisa,
+  solta a trava e só então mede janelas, então um jogo travado não segura mais
+  esse pedido;
+- o menu do ícone e os atalhos também desistem no tique em que a configuração
+  está ocupada, em vez de esperar a ação demorada terminar.
 
 O `config.json` também passou a ser gravado num arquivo temporário e trocado de
 uma vez, então desligar o programa no meio de um salvamento não deixa mais o
@@ -231,7 +243,8 @@ Editar com o programa aberto funciona: ele relê o arquivo a cada 2 segundos.
       "y": 0,
       "vigiar": true,
       "borda": false,
-      "alinhar_cliente": true,
+      "alinhar_cliente": false,
+      "nascimento": true,
       "preparar": "civ5"
     }
   ]
@@ -261,8 +274,13 @@ Editar com o programa aberto funciona: ele relê o arquivo a cada 2 segundos.
   dois modos: medido no Civilization V, a mesma zona de 2300x1440 dá 2294x1411 de
   área de jogo com a barra ligada e 2300x1440 com ela desligada.
 - `alinhar_cliente`: encaixa pelo cliente da janela em vez de pelo retângulo
-  total, e desiste se o cliente não couber exatamente. É o modo para jogo que
-  mede o cursor contra o cliente do momento em que foi criado.
+  total, e desiste se o cliente não couber exatamente. É o plano B para jogo que
+  mede o cursor contra o cliente do momento em que foi criado, quando o
+  `nascimento` não pode ser usado.
+- `nascimento`: chama o ajudante que injeta um gancho no processo do jogo no
+  instante em que ele abre, para a janela nascer sem moldura e já no tamanho da
+  zona. Só vale para jogo de 32 bits e só age em processo que aparece depois de o
+  ZoneSnap subir. É o modo certo do Civilization V.
 - `preparar`: receita de preparação. Hoje só `civ5`.
 
 ## Civilization V: por que ele precisa de um modo próprio
@@ -275,24 +293,64 @@ AutoHotkey, é como o jogo foi escrito.
 
 A receita que funciona tem três partes, e o ZoneSnap faz as três:
 
-1. O jogo precisa **nascer** com o cliente do tamanho da zona. Para isso o
-   `.ini` do jogo tem que estar com `FullScreen = 0`, `WindowResX = 2300` e
-   `WindowResY = 1440` **antes** de abrir.
-2. O perfil precisa estar com `borda: false`, para a janela não ter barra de
-   título. Sem a barra, janela e área de jogo passam a ser o mesmo retângulo:
-   medido com o jogo aberto, 2300x1440 dos dois lados depois de encaixar, contra
-   2294x1411 de área de jogo quando a barra fica ligada. `alinhar_cliente: true`
-   também serve nesse modo, e dá o mesmo resultado, porque sem moldura não há
-   diferença entre janela e cliente. Com a barra ligada ele não tem como dar
-   certo: o jogo não aceita janela maior que a do `.ini` para compensar a
-   moldura, então os 29 pixels da barra saem da área de jogo.
-3. O `.ini` só pode ser gravado com o jogo fechado, porque o jogo lê esse
-   arquivo ao abrir e o regrava ao sair. O comando abaixo recusa rodar com o
+1. O jogo precisa **nascer** sem moldura e com a área de jogo do tamanho da
+   zona. É o que o `nascimento: true` faz, e é o único jeito de não sobrar
+   esticamento nenhum. A seção seguinte explica.
+2. O `.ini` do jogo precisa estar com `FullScreen = 0`, `WindowResX = 2300` e
+   `WindowResY = 1440` **antes** de abrir, porque é de lá que o jogo tira o
+   tamanho que pede na criação da janela. O comando abaixo recusa rodar com o
    jogo aberto e guarda uma cópia com data antes de escrever:
 
 ```
 zonesnap.exe --preparar-civ
 ```
+
+3. O perfil precisa estar com `borda: false` e `alinhar_cliente: false`. Com o
+   gancho a janela já nasce sem barra de título, então janela e área de jogo são
+   o mesmo retângulo: medido com o jogo aberto, 2300x1440 dos dois lados contra
+   2294x1411 de área de jogo quando a barra fica ligada. `alinhar_cliente: true`
+   é o plano B, para quando o gancho não pode ser usado: ele prende pela área de
+   jogo sem tocar no estilo, mas com a barra ligada não tem como dar certo,
+   porque o Windows não deixa uma janela com barra passar de 1460 pixels de
+   altura e os 29 pixels da barra saem da área de jogo.
+
+### O nascimento sem moldura
+
+Quem tira a moldura ou redimensiona depois que a janela existe paga duas contas:
+o jogo já criou o dispositivo gráfico no tamanho antigo, então a imagem estica,
+e a posição do mouse passa a ser convertida pelo tamanho errado. Medido no Civ V
+numa zona de 2300x1440: fator 1,0206 na vertical, clique adiantado até 29 pixels
+no pé da tela e uns 6 pixels na borda direita.
+
+O `nascimento` resolve na origem. Com ele ligado, o ZoneSnap vigia processos
+novos e, quando o jogo aparece, chama dois binários pequenos de 32 bits que vão
+embutidos no programa:
+
+* `nascimento.exe` acha o processo e injeta a DLL nas threads dele;
+* `nascimento-hook.dll` instala um gancho de criação de janela (`WH_CBT`) que
+  roda dentro do próprio `CreateWindowEx` do jogo: infla o tamanho pedido pelo
+  tamanho da moldura e, no primeiro foco, tira a legenda e fixa a janela no
+  tamanho da zona. Quando o `CreateWindowEx` devolve, a área de jogo já é a da
+  zona, então o jogo mede certo e não há nada para esticar.
+
+O jogo que já estava aberto quando o ZoneSnap subiu não é tocado: o ajudante só
+age em processo que aparece depois. Feche o jogo e abra de novo para o gancho
+valer. Na primeira abertura o registro ganha a linha `nascimento: ajudante
+extraído em ...`, e a pasta `%APPDATA%\ZoneSnap\nascimento` guarda os dois logs,
+que são a prova de que o gancho entrou:
+
+```
+nascimento.log        CivilizationV_DX11.exe nascimento: processo visto (pid 12345) em 31 ms de ajudante
+nascimento.log        CivilizationV_DX11.exe nascimento: gancho cbt instalado (12 thread(s))
+nascimento-hook.log   gancho: pedido 2347x1440 nasce com 2353x1469 (cliente cheio), estilo 0x12C80000
+nascimento-hook.log   gancho: no foco, estilo 0x16C80000 virou 0x16000000, cliente 2347x1440
+```
+
+As duas primeiras linhas saem sempre que a injeção funciona; as duas últimas só
+quando o jogo cria uma janela grande o bastante para o gancho agir (800x500 para
+cima, com legenda, sem dono). Se nenhuma aparecer, o gancho não entrou, e
+antivírus que bloqueia injeção de DLL é a causa mais comum. O fonte dos dois
+binários e o comando que os gera estão em `assets/nascimento/fonte/`.
 
 ### A conferência do `.ini`
 
@@ -387,6 +445,7 @@ administrador.
 | Registro | `%APPDATA%\ZoneSnap\zonesnap.log` |
 | Token e porta da interface | `%APPDATA%\ZoneSnap\ui.token`, `ui.port` |
 | Cache do WebView2 da janela | `%LOCALAPPDATA%\ZoneSnap\webview` |
+| Ajudante do nascimento, seu log e o log do gancho | `%APPDATA%\ZoneSnap\nascimento` |
 | `.ini` do Civ V | `Documents\My Games\Sid Meier's Civilization 5\GraphicsSettingsDX11.ini` |
 
 A pasta de documentos é resolvida pelo Windows, então funciona com OneDrive e com
@@ -426,6 +485,11 @@ Para apagar tudo, saia do programa e apague `%APPDATA%\ZoneSnap` e
   ZoneSnap tenta três vezes, desiste e escreve o motivo no log.
 - Jogos em tela cheia exclusiva não são afetados: eles não são janelas comuns.
   Use janela sem borda.
+- O gancho do `nascimento` só entra em programa de 32 bits, porque o ajudante é
+  de 32 bits para caber no Civilization V. Antivírus que bloqueia injeção de DLL
+  derruba o gancho em silêncio, e o log do ajudante mostra até onde ele foi.
+- O gancho age na criação da janela, então não conserta um jogo que já estava
+  aberto: feche e abra de novo depois de ligar `nascimento` no perfil.
 - Os atalhos são globais. Se outro programa já usa a combinação, o ZoneSnap cai
   para a variante com `Shift`; se as duas estiverem ocupadas, ele avisa no log e
   segue sem aquele atalho.
@@ -440,6 +504,7 @@ Para apagar tudo, saia do programa e apague `%APPDATA%\ZoneSnap` e
 | Encaixe ao arrastar | com a tecla apertada, `Ctrl` por padrão | com a tecla apertada, `Shift` por padrão |
 | Encaixe por atalho numerado | sim | sim |
 | Prender jogo num tamanho fixo com vigilância | sim | não |
+| Janela do jogo nascer sem moldura, no tamanho da zona | sim, para jogo de 32 bits | não |
 | Encaixe pelo cliente da janela (Civ V) | sim | não |
 | Regravar o `.ini` do jogo | sim | não |
 | Modo vídeo (navegador sem moldura dentro da zona) | sim | não |
@@ -489,8 +554,8 @@ O `cargo` embute `ui/dist/index.html` no executável com `include_str!`, então 
 interface precisa ser gerada antes. Se o `cargo` reclamar que não achou
 `../ui/dist/index.html`, é isso que faltou.
 
-O resultado é `target\release\zonesnap.exe`, um arquivo só, de cerca de 1,3 MB
-(1,23 MB com o ícone embutido).
+O resultado é `target\release\zonesnap.exe`, um arquivo só, de cerca de 1,5 MB
+(1,45 MB, com o ícone e o ajudante do nascimento embutidos).
 
 Para gerar o instalador e os arquivos da release, com o
 [Inno Setup 6](https://jrsoftware.org/isinfo.php) instalado:

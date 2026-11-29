@@ -211,6 +211,7 @@ export default function App() {
       vigiar: true,
       borda: false,
       alinhar_cliente: false,
+      nascimento: false,
       preparar: "",
     };
     mexer((c) => ({ ...c, jogos: [...c.jogos, jogo] }));

@@ -20,6 +20,7 @@ export type Jogo = {
   vigiar: boolean;
   borda: boolean;
   alinhar_cliente: boolean;
+  nascimento: boolean;
   preparar: string;
 };
 

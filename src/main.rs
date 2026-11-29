@@ -6,6 +6,7 @@ mod httpd;
 mod icone;
 mod janela;
 mod jogos;
+mod nascimento;
 mod overlay;
 mod video;
 
@@ -237,6 +238,54 @@ fn state_livre() -> bool {
         Err(std::sync::TryLockError::WouldBlock) => false,
     };
     livre
+}
+
+/// O que fazer quando um processo aparece, do ponto de vista do nascimento sem
+/// moldura.
+pub(crate) enum PedidoNascimento {
+    /// O perfil quer o gancho: chame o ajudante com este tamanho.
+    Chamar {
+        processo: String,
+        largura: i32,
+        altura: i32,
+    },
+    /// Nenhum perfil pede nascimento sem moldura para este processo.
+    Ignorar,
+    /// A configuração está com outra ação agora; tente no próximo tique.
+    Ocupado,
+}
+
+/// Confere se o processo que acabou de aparecer tem perfil com `nascimento`
+/// ligado e, se tiver, devolve o tamanho com que ele deve nascer.
+///
+/// Nunca espera pela trava: quem chama é o vigia de processos, em outro
+/// thread, e esperar aqui só serviria para atrasar a interface.
+pub(crate) fn pedido_nascimento(processo: &str) -> PedidoNascimento {
+    let st = match STATE.get().expect("estado").try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return PedidoNascimento::Ocupado,
+    };
+    let Some(j) = st.cfg.jogos.iter().find(|j| {
+        j.nascimento && !j.processo.is_empty() && j.processo.to_lowercase() == processo
+    }) else {
+        return PedidoNascimento::Ignorar;
+    };
+    let largura = if j.largura > 0 {
+        j.largura
+    } else {
+        st.cfg.jogo_largura.max(200)
+    };
+    let altura = if j.altura > 0 {
+        j.altura
+    } else {
+        unsafe { GetSystemMetrics(SM_CYSCREEN) }
+    };
+    PedidoNascimento::Chamar {
+        processo: j.processo.clone(),
+        largura,
+        altura,
+    }
 }
 
 /// Vigia do congelamento: a cada segundo confere a batida da interface e, se
@@ -960,12 +1009,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             0
         }
         WM_HOTKEY => {
+            // Atalho e menu são conveniência: se uma ação demorada está com a
+            // trava, o pedido fica para o próximo toque em vez de segurar a
+            // interface atrás dele.
+            if !state_livre() {
+                return 0;
+            }
+            passo("atalho");
             on_hotkey(wparam as i32);
             0
         }
         WM_TRAY => {
             let ev = (lparam as u32) & 0xFFFF;
             if ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU || ev == WM_LBUTTONUP {
+                if !state_livre() {
+                    return 0;
+                }
                 passo("menu da bandeja");
                 tray_menu(hwnd);
             }
@@ -1274,25 +1333,63 @@ pub fn config_json() -> serde_json::Value {
     serde_json::to_value(&state().cfg).unwrap_or(serde_json::json!({}))
 }
 
+/// Um perfil já resolvido: o que a interface precisa saber, com as respostas
+/// que dependem de janela de outro programa.
+struct PerfilNaTela {
+    jogo: config::Jogo,
+    preso: bool,
+    janela: Option<isize>,
+}
+
 pub fn estado_json() -> serde_json::Value {
-    let st = state();
-    let layout_nome = st
-        .cfg
-        .layouts
-        .get(st.layout)
-        .map(|l| l.name.clone())
-        .unwrap_or_default();
-    let layouts: Vec<serde_json::Value> = st
-        .cfg
-        .layouts
+    // Primeiro com a trava na mão, e só cópia de dado. Perguntar de janela de
+    // outro programa (qual é a maior, quanto mede, qual é o dono) pode demorar
+    // quando o programa não responde, e demora com a trava na mão congela a
+    // interface atrás dela. Então: tira a foto aqui, pergunta lá fora.
+    let (layout_nome, layouts, perfis, ativo, pausado, gap, mostrar_previa, tecla, layout, jogo_largura, quantos_presos, caminho_config) = {
+        let st = state();
+        let layout_nome = st
+            .cfg
+            .layouts
+            .get(st.layout)
+            .map(|l| l.name.clone())
+            .unwrap_or_default();
+        let layouts: Vec<serde_json::Value> = st
+            .cfg
+            .layouts
+            .iter()
+            .map(|l| serde_json::json!({"nome": l.name, "zonas": l.zones}))
+            .collect();
+        let perfis: Vec<PerfilNaTela> = st
+            .cfg
+            .jogos
+            .iter()
+            .map(|j| PerfilNaTela {
+                preso: st.jogos.presos_processo(&j.processo) > 0,
+                janela: st.jogos.janela_presa(&j.processo),
+                jogo: j.clone(),
+            })
+            .collect();
+        (
+            layout_nome,
+            layouts,
+            perfis,
+            st.enabled,
+            st.jogos.pausado,
+            st.cfg.gap,
+            st.cfg.show_overlay,
+            st.cfg.tecla.clone(),
+            st.layout,
+            st.cfg.jogo_largura,
+            st.jogos.quantidade(),
+            st.cfg_path.display().to_string(),
+        )
+    };
+
+    let jogos: Vec<serde_json::Value> = perfis
         .iter()
-        .map(|l| serde_json::json!({"nome": l.name, "zonas": l.zones}))
-        .collect();
-    let jogos: Vec<serde_json::Value> = st
-        .cfg
-        .jogos
-        .iter()
-        .map(|j| {
+        .map(|p| {
+            let j = &p.jogo;
             let mut v = serde_json::json!({
                 "processo": j.processo,
                 "nome": j.nome,
@@ -1303,8 +1400,9 @@ pub fn estado_json() -> serde_json::Value {
                 "vigiar": j.vigiar,
                 "borda": j.borda,
                 "alinhar_cliente": j.alinhar_cliente,
+                "nascimento": j.nascimento,
                 "preparar": j.preparar,
-                "preso": st.jogos.presos_processo(&j.processo) > 0,
+                "preso": p.preso,
                 "aberto": jogos::maior_janela(&j.processo).is_some(),
             });
             // O ini do jogo diz, na hora, se ele vai nascer no tamanho da zona.
@@ -1314,7 +1412,7 @@ pub fn estado_json() -> serde_json::Value {
                 }
             }
             // O que a janela presa ficou de fato: janela e área de jogo.
-            if let Some(h) = st.jogos.janela_presa(&j.processo) {
+            if let Some(h) = p.janela {
                 if let Some((w, hh, cw, ch)) = jogos::Jogos::medidas(h) {
                     if let Some(obj) = v.as_object_mut() {
                         obj.insert(
@@ -1335,21 +1433,21 @@ pub fn estado_json() -> serde_json::Value {
     };
     serde_json::json!({
         "versao": env!("CARGO_PKG_VERSION"),
-        "ativo": st.enabled,
-        "pausado": st.jogos.pausado,
-        "gap": st.cfg.gap,
-        "mostrar_previa": st.cfg.show_overlay,
-        "tecla": st.cfg.tecla,
-        "layout": st.layout,
+        "ativo": ativo,
+        "pausado": pausado,
+        "gap": gap,
+        "mostrar_previa": mostrar_previa,
+        "tecla": tecla,
+        "layout": layout,
         "layout_nome": layout_nome,
         "layouts": layouts,
-        "jogo_largura": st.cfg.jogo_largura,
+        "jogo_largura": jogo_largura,
         "jogos": jogos,
-        "presos": st.jogos.quantidade(),
+        "presos": quantos_presos,
         "video": video::quantidade(),
         "atalhos": atalhos_json(),
         "monitor": {"largura": largura_mon, "altura": altura_mon},
-        "caminho_config": st.cfg_path.display().to_string(),
+        "caminho_config": caminho_config,
         "caminho_log": LOG_PATH.get().map(|p| p.display().to_string()),
         "civ_ini": civ::ini_path().map(|p| p.display().to_string()),
     })
@@ -1706,6 +1804,13 @@ fn main() {
         // mensagens por mais de 4 segundos, o log diz onde parou.
         bater();
         vigiar_interface();
+        // Vigia de nascimento: o jogo que abre com gancho nasce sem moldura e
+        // no tamanho da zona, em vez de ser ajeitado depois de medir errado.
+        // Os dois arquivos do ajudante saem daqui, na abertura do programa:
+        // assim a primeira partida do jogo não paga a extração e uma falha de
+        // escrita aparece no log na hora, não no meio do jogo.
+        nascimento::garantir();
+        nascimento::vigiar();
 
         {
             let mut st = state();

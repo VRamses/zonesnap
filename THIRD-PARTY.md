@@ -24,6 +24,13 @@ importada separada de `app.css`, sem fusão com os tokens do ZoneSnap. Ela tamb�
 importa `tw-animate-css` (MIT), de Wombosvideo, e `shadcn/tailwind.css`, do
 próprio shadcn, só para as classes de animação que os componentes usam.
 
+## Ajudante do nascimento
+
+`assets/nascimento/nascimento.exe` e `assets/nascimento/nascimento-hook.dll` são
+código do próprio projeto, sob a mesma licença MIT deste repositório, e o fonte
+está em `assets/nascimento/fonte/`. Eles usam só API do Windows (`user32`,
+`kernel32`) e o compilador do .NET Framework, sem biblioteca de terceiro.
+
 ## Outros
 
 | Pacote | Licença |

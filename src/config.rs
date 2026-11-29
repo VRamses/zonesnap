@@ -61,6 +61,10 @@ pub struct Jogo {
     /// Prende pela área cliente, sem mexer no estilo. Para jogo que mede o
     /// cursor pelo tamanho do cliente (Civ V).
     pub alinhar_cliente: bool,
+    /// Nasce sem moldura: chama o ajudante que injeta um gancho no processo e
+    /// tira a legenda dentro do `CreateWindowEx`, antes de o jogo medir. É o
+    /// que resolve o clique deslocado, e não o ajuste depois de aberto.
+    pub nascimento: bool,
     /// Receita de preparação: "" ou "civ5".
     pub preparar: String,
 }
@@ -77,6 +81,7 @@ impl Default for Jogo {
             vigiar: true,
             borda: false,
             alinhar_cliente: false,
+            nascimento: false,
             preparar: String::new(),
         }
     }
@@ -92,7 +97,8 @@ pub fn default_civ() -> Jogo {
         y: 0,
         vigiar: true,
         borda: false,
-        alinhar_cliente: true,
+        alinhar_cliente: false,
+        nascimento: true,
         preparar: "civ5".to_string(),
     }
 }
@@ -209,7 +215,9 @@ pub const HELP_JOGOS: &str = "jogos é a lista de perfis: um bloco por processo,
 processo é o nome do executável, como aparece no Gerenciador de Tarefas; a comparação ignora maiúsculas. \
 largura/altura em pixels: 0 usa jogo_largura e a altura do monitor; x e y são o deslocamento dentro do monitor. \
 vigiar reaplica a zona quando o jogo tenta se mexer. borda mantém a barra de título (jogo que não aceita sem moldura). \
-alinhar_cliente prende pela área cliente, sem mexer no estilo: é o modo do Civ V, que mede o cursor pelo cliente. \
+alinhar_cliente prende pela área cliente, sem mexer no estilo: é o plano B do Civ V, que mede o cursor pelo cliente. \
+nascimento chama o ajudante que injeta um gancho no processo e tira a legenda dentro da criação da janela, então o jogo \
+já mede o cliente no tamanho da zona e o clique não desloca; é o modo certo do Civ V e vale para jogo de 32 bits. \
 preparar aceita \"civ5\", que ajusta o GraphicsSettingsDX11.ini com o jogo fechado (com backup).";
 
 /// Aceita o nome da tecla em português, inglês e com espaço sobrando, e devolve
@@ -406,7 +414,7 @@ fn write_default(path: &Path, cfg: &Config) {    if let Some(dir) = path.parent(
     out.push_str("  \"jogos\": [\n");
     for (i, j) in cfg.jogos.iter().enumerate() {
         out.push_str(&format!(
-            "    {{\"processo\": {}, \"nome\": {}, \"largura\": {}, \"altura\": {}, \"x\": {}, \"y\": {}, \"vigiar\": {}, \"borda\": {}, \"alinhar_cliente\": {}, \"preparar\": {}}}",
+            "    {{\"processo\": {}, \"nome\": {}, \"largura\": {}, \"altura\": {}, \"x\": {}, \"y\": {}, \"vigiar\": {}, \"borda\": {}, \"alinhar_cliente\": {}, \"nascimento\": {}, \"preparar\": {}}}",
             q(&j.processo),
             q(&j.nome),
             j.largura,
@@ -416,6 +424,7 @@ fn write_default(path: &Path, cfg: &Config) {    if let Some(dir) = path.parent(
             j.vigiar,
             j.borda,
             j.alinhar_cliente,
+            j.nascimento,
             q(&j.preparar)
         ));
         if i + 1 < cfg.jogos.len() {
