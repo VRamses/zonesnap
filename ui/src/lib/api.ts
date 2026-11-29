@@ -47,7 +47,17 @@ export type Ini = {
   frase: string;
 };
 
-export type JogoEstado = Jogo & { preso: boolean; aberto: boolean; ini?: Ini | null };
+export type Medidas = {
+  janela: [number, number];
+  cliente: [number, number];
+};
+
+export type JogoEstado = Jogo & {
+  preso: boolean;
+  aberto: boolean;
+  ini?: Ini | null;
+  medidas?: Medidas | null;
+};
 
 // Atalho que o Windows aceitou registrar. `ok: false` é combinação que outro
 // programa já usa, e a interface mostra a tecla riscada.

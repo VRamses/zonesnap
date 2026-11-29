@@ -180,6 +180,25 @@ export default function App() {
     }
   }
 
+  // "Prender agora" aplica o que está na tela: se o cartão tem alteração que
+  // ainda não foi salva, salva antes. Sem isso o jogo iria para o tamanho
+  // antigo do arquivo enquanto a tela mostra o tamanho novo, que é a receita
+  // para achar que a janela ficou numa resolução errada.
+  async function prenderAgora(processo: string) {
+    if (sujo && cfg) {
+      setOcupado(true);
+      const r = await salvarConfig(cfg);
+      setOcupado(false);
+      if (!r.ok) {
+        setMsg(r.erro ?? "não consegui salvar");
+        return;
+      }
+      setSalvo(JSON.stringify(cfg));
+      if (r.estado) setEstado(r.estado);
+    }
+    await executar("prender", processo);
+  }
+
   function adicionar() {
     if (!cfg || novo.processo.trim() === "") return;
     const jogo: Jogo = {
@@ -317,7 +336,7 @@ export default function App() {
               fecharAdicao={() => setAdicionando(false)}
               mexerJogo={mexerJogo}
               remover={remover}
-              prender={(p) => void executar("prender", p)}
+              prender={(p) => void prenderAgora(p)}
               soltar={(p) => void executar("soltar", p)}
               preparar={(p) => void executar("preparar_civ", p)}
               alternarVideo={() => void executar("video")}

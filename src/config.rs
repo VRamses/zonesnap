@@ -355,7 +355,16 @@ pub fn save(path: &Path, cfg: &Config) -> std::io::Result<()> {
     }
     let text = serde_json::to_string_pretty(&v)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    fs::write(path, text + "\n")
+    // Grava num arquivo temporário e troca de uma vez. Sem isso, um
+    // encerramento no meio da escrita deixa o config.json pela metade e o
+    // programa seguinte não consegue ler a própria configuração.
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text + "\n")?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn write_default(path: &Path, cfg: &Config) {    if let Some(dir) = path.parent() {

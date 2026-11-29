@@ -118,7 +118,12 @@ function CartaoJogo({
 }: {
   indice: number;
   jogo: Jogo;
-  vivo?: { preso: boolean; aberto: boolean; ini?: Ini | null };
+  vivo?: {
+    preso: boolean;
+    aberto: boolean;
+    ini?: Ini | null;
+    medidas?: { janela: [number, number]; cliente: [number, number] } | null;
+  };
   recado?: string;
   aoMudar: (j: Jogo) => void;
   aoRemover: () => void;
@@ -129,6 +134,7 @@ function CartaoJogo({
   const preso = vivo?.preso ?? false;
   const aberto = vivo?.aberto ?? false;
   const ini = vivo?.ini ?? null;
+  const medidas = vivo?.medidas ?? null;
   const base = `jogo-${indice}`;
 
   return (
@@ -181,6 +187,17 @@ function CartaoJogo({
         />
       </div>
 
+      {preso && medidas && (
+        <p className="zs-mono -mt-2 text-[10px] leading-relaxed text-[var(--zs-dim)]">
+          agora: janela {medidas.janela[0]}x{medidas.janela[1]}, área de jogo{" "}
+          {medidas.cliente[0]}x{medidas.cliente[1]}
+          {medidas.cliente[0] < medidas.janela[0] ||
+          medidas.cliente[1] < medidas.janela[1]
+            ? " (a moldura come a diferença)"
+            : ""}
+        </p>
+      )}
+
       <div className="grid gap-x-6 border-t border-[var(--zs-line)] pt-1 md:grid-cols-3">
         <Chave
           id={`${base}-vigiar`}
@@ -192,7 +209,7 @@ function CartaoJogo({
         <Chave
           id={`${base}-borda`}
           rotulo="Barra de título"
-          dica="deixe ligado para manter a moldura"
+          dica="desligue para o jogo usar a zona inteira"
           valor={jogo.borda}
           aoMudar={(v) => aoMudar({ ...jogo, borda: v })}
         />

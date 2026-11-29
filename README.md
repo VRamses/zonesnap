@@ -159,6 +159,14 @@ A página tem quatro seções, escolhidas na coluna da esquerda:
 - **Programa**: versão, licença, repositório e os caminhos da configuração, do
   registro e do `.ini` do Civilization V, cada um com um botão que copia.
 
+Com o jogo encaixado, o cartão mostra embaixo dos campos o que a janela ficou de
+fato: `agora: janela 2300x1440, área de jogo 2300x1440`. São duas medidas porque
+são duas coisas: a janela é o retângulo que o Windows posiciona, a área de jogo é
+o que sobra dela depois da moldura. Com a barra de título ligada sobram 6 pixels
+de largura e 29 de altura, e é essa diferença que faz o jogo parecer menor do que
+a zona. `Prender agora` grava o que estiver pendente antes de encaixar, então o
+tamanho que ele aplica é o que está escrito na tela, não o do arquivo antigo.
+
 O que você muda na interface fica pendente até clicar em `Salvar`, no rodapé; aí
 o `config.json` é reescrito e o encaixe passa a usar os valores novos.
 `Descartar` volta ao que está gravado. A seção aberta também aparece no endereço
@@ -170,6 +178,30 @@ A interface conversa com um servidor HTTP preso em `127.0.0.1`, numa porta entre
 aberta no navegador mexa na sua configuração; ele não protege contra outro
 programa rodando na mesma conta de usuário, que pode ler o arquivo. Se isso for
 relevante para você, feche a interface quando não estiver usando.
+
+### Quando a interface parece travada
+
+Encaixar a janela de outro programa é uma chamada que pode demorar: um jogo
+ocupado, uma janela que não responde, um navegador carregando página seguram a
+resposta por segundos. Até a 0.6.0 essa espera acontecia no mesmo thread que
+desenha a interface, e o Windows escrevia `ZoneSnap (Não está respondendo)` e
+registrava um `Application Hang` no visualizador de eventos.
+
+Da 0.6.1 em diante:
+
+- o tique periódico da interface não espera: se a configuração está na mão de
+  outra ação naquele instante, ele passa em branco e volta 1 segundo depois;
+- `Prender agora`, `Soltar`, os itens do menu do ícone e os atalhos que mexem em
+  janela de jogo rodam num thread separado, então a janela do programa continua
+  respondendo enquanto eles terminam, e o resultado vai para o log;
+- se a interface parar de atender por mais de 4 segundos, uma linha aparece no
+  `zonesnap.log` dizendo em que passo ela parou e qual thread estava com a
+  configuração. É a primeira coisa a olhar se voltar a acontecer.
+
+O `config.json` também passou a ser gravado num arquivo temporário e trocado de
+uma vez, então desligar o programa no meio de um salvamento não deixa mais o
+arquivo pela metade. O erro `JSON invalido` que aparecia no log depois de um
+travamento vinha justamente de um arquivo cortado.
 
 ## Configuração
 
@@ -225,7 +257,9 @@ Editar com o programa aberto funciona: ele relê o arquivo a cada 2 segundos.
 - `processo`: nome do executável, como aparece no Gerenciador de Tarefas.
 - `vigiar`: reencaixa a janela quando ela sai do lugar.
 - `borda`: mantém a moldura e a barra de título. Desligado, a janela fica sem
-  moldura e ocupa a zona inteira.
+  moldura e ocupa a zona inteira. O tamanho do perfil é sempre o da janela, nos
+  dois modos: medido no Civilization V, a mesma zona de 2300x1440 dá 2294x1411 de
+  área de jogo com a barra ligada e 2300x1440 com ela desligada.
 - `alinhar_cliente`: encaixa pelo cliente da janela em vez de pelo retângulo
   total, e desiste se o cliente não couber exatamente. É o modo para jogo que
   mede o cursor contra o cliente do momento em que foi criado.
@@ -244,11 +278,14 @@ A receita que funciona tem três partes, e o ZoneSnap faz as três:
 1. O jogo precisa **nascer** com o cliente do tamanho da zona. Para isso o
    `.ini` do jogo tem que estar com `FullScreen = 0`, `WindowResX = 2300` e
    `WindowResY = 1440` **antes** de abrir.
-2. O perfil precisa estar com `alinhar_cliente: true` e `borda: false`. Nesse
-   modo o ZoneSnap não mexe no estilo da janela, mede o cliente e confere se ele
-   bate com a zona com tolerância de 1 pixel. Se não bater, ele desfaz e avisa:
-   `cliente ficou em 2347x1440 e a zona pede 2300x1440; rode --preparar-civ e
-   abra o jogo de novo`.
+2. O perfil precisa estar com `borda: false`, para a janela não ter barra de
+   título. Sem a barra, janela e área de jogo passam a ser o mesmo retângulo:
+   medido com o jogo aberto, 2300x1440 dos dois lados depois de encaixar, contra
+   2294x1411 de área de jogo quando a barra fica ligada. `alinhar_cliente: true`
+   também serve nesse modo, e dá o mesmo resultado, porque sem moldura não há
+   diferença entre janela e cliente. Com a barra ligada ele não tem como dar
+   certo: o jogo não aceita janela maior que a do `.ini` para compensar a
+   moldura, então os 29 pixels da barra saem da área de jogo.
 3. O `.ini` só pode ser gravado com o jogo fechado, porque o jogo lê esse
    arquivo ao abrir e o regrava ao sair. O comando abaixo recusa rodar com o
    jogo aberto e guarda uma cópia com data antes de escrever:

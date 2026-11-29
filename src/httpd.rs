@@ -179,9 +179,16 @@ fn atender(mut s: TcpStream, token: &str) {
     }
 
     match (p.metodo.as_str(), caminho.as_str()) {
-        ("GET", "/api/estado") => json(&mut s, 200, crate::estado_json()),
-        ("GET", "/api/config") => json(&mut s, 200, crate::config_json()),
+        ("GET", "/api/estado") => {
+            crate::passo("api: estado");
+            json(&mut s, 200, crate::estado_json())
+        }
+        ("GET", "/api/config") => {
+            crate::passo("api: config");
+            json(&mut s, 200, crate::config_json())
+        }
         ("POST", "/api/config") => {
+            crate::passo("api: salvar config");
             let texto = String::from_utf8_lossy(&p.corpo).to_string();
             match serde_json::from_str::<serde_json::Value>(&texto) {
                 Ok(v) => match serde_json::from_value::<crate::config::Config>(v) {
@@ -221,6 +228,13 @@ fn atender(mut s: TcpStream, token: &str) {
                 serde_json::from_slice(&p.corpo).unwrap_or(serde_json::json!({}));
             let acao = v.get("acao").and_then(|a| a.as_str()).unwrap_or("");
             let processo = v.get("processo").and_then(|a| a.as_str());
+            crate::passo(match acao {
+                "prender" => "api: prender",
+                "soltar" => "api: soltar",
+                "preparar_civ" => "api: .ini do Civ V",
+                "video" => "api: moldura do vídeo",
+                _ => "api: ação",
+            });
             match crate::executar_acao(acao, processo) {
                 Ok(msg) => json(
                     &mut s,

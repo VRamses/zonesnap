@@ -13,7 +13,7 @@ use config::{Config, Zone};
 use overlay::{hit_zone, zone_rect, MonGeom, Overlay};
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime};
 
@@ -26,7 +26,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -123,12 +123,143 @@ fn fill_wide(dst: &mut [u16], s: &str) {
     dst[n] = 0;
 }
 
-fn state() -> MutexGuard<'static, AppState> {
-    STATE
+// A configuração vive atrás de uma trava só e ela não é reentrante: pegar
+// `state()` duas vezes no mesmo thread congela o programa para sempre. Como
+// todo tique da interface e todo pedido da API passam por aqui, esperar essa
+// trava é o que produz a janela "não está respondendo". Três defesas:
+//   * `state_livre()` deixa o tique passar em branco quando outra ação está
+//     com a trava (perder um tique não faz falta, travar a interface faz);
+//   * ação que mexe em janela de outro programa roda em thread separado, então
+//     um jogo travado não segura a interface;
+//   * o vigia do fim deste bloco grava no log em que passo a interface parou e
+//     quem estava com a trava, que é a única pista que sobra depois.
+static DONO: AtomicU32 = AtomicU32::new(0);
+static PASSO_DONO: AtomicUsize = AtomicUsize::new(0);
+static PASSO_DONO_LEN: AtomicUsize = AtomicUsize::new(0);
+static PASSO_UI: AtomicUsize = AtomicUsize::new(0);
+static PASSO_UI_LEN: AtomicUsize = AtomicUsize::new(0);
+static BATIDA: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Em que ponto do código este thread está, para o log de congelamento.
+    static PASSO: std::cell::Cell<&'static str> = const { std::cell::Cell::new("início") };
+}
+
+fn agora_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn anotar(ptr: &AtomicUsize, len: &AtomicUsize, s: &'static str) {
+    len.store(0, Ordering::Relaxed);
+    ptr.store(s.as_ptr() as usize, Ordering::Relaxed);
+    len.store(s.len(), Ordering::Relaxed);
+}
+
+fn lido(ptr: &AtomicUsize, len: &AtomicUsize) -> &'static str {
+    let n = len.load(Ordering::Relaxed);
+    if n == 0 {
+        return "";
+    }
+    // O ponteiro aponta para o texto literal que `passo()` recebeu, que vive
+    // tanto quanto o programa.
+    unsafe {
+        std::str::from_utf8_unchecked(std::slice::from_raw_parts(
+            ptr.load(Ordering::Relaxed) as *const u8,
+            n,
+        ))
+    }
+}
+
+/// Marca o passo deste thread. Serve para o log dizer onde a interface parou.
+pub fn passo(p: &'static str) {
+    PASSO.with(|c| c.set(p));
+}
+
+fn passo_local() -> &'static str {
+    PASSO.with(|c| c.get())
+}
+
+/// Batida do thread da interface: mensagem atendida é sinal de vida.
+fn bater() {
+    anotar(&PASSO_UI, &PASSO_UI_LEN, passo_local());
+    BATIDA.store(agora_ms(), Ordering::Relaxed);
+}
+
+struct Trava {
+    guard: MutexGuard<'static, AppState>,
+}
+
+impl std::ops::Deref for Trava {
+    type Target = AppState;
+    fn deref(&self) -> &AppState {
+        &self.guard
+    }
+}
+
+impl std::ops::DerefMut for Trava {
+    fn deref_mut(&mut self) -> &mut AppState {
+        &mut self.guard
+    }
+}
+
+impl Drop for Trava {
+    fn drop(&mut self) {
+        DONO.store(0, Ordering::SeqCst);
+    }
+}
+
+fn state() -> Trava {
+    let guard = STATE
         .get()
         .expect("estado")
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(|e| e.into_inner());
+    anotar(&PASSO_DONO, &PASSO_DONO_LEN, passo_local());
+    DONO.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
+    Trava { guard }
+}
+
+/// A trava está livre agora? Usado pelo tique da interface para não ficar
+/// esperando uma ação demorada de outro thread.
+fn state_livre() -> bool {
+    let livre = match STATE.get().expect("estado").try_lock() {
+        Ok(g) => {
+            drop(g);
+            true
+        }
+        Err(std::sync::TryLockError::Poisoned(e)) => {
+            drop(e.into_inner());
+            true
+        }
+        Err(std::sync::TryLockError::WouldBlock) => false,
+    };
+    livre
+}
+
+/// Vigia do congelamento: a cada segundo confere a batida da interface e, se
+/// ela parou, grava no log onde parou e quem estava com a configuração na mão.
+fn vigiar_interface() {
+    std::thread::spawn(|| loop {
+        std::thread::sleep(Duration::from_millis(1000));
+        let batida = BATIDA.load(Ordering::Relaxed);
+        if batida == 0 {
+            continue;
+        }
+        let parado = agora_ms().saturating_sub(batida);
+        if parado > 4000 {
+            let dono = DONO.load(Ordering::SeqCst);
+            log(&format!(
+                "interface parada há {parado} ms no passo '{}'; configuração com thread {dono} no passo '{}'",
+                lido(&PASSO_UI, &PASSO_UI_LEN),
+                lido(&PASSO_DONO, &PASSO_DONO_LEN)
+            ));
+            // Uma linha a cada 10 s enquanto durar, para o log não inchar.
+            std::thread::sleep(Duration::from_millis(9000));
+        }
+    });
 }
 
 fn main_hwnd() -> HWND {
@@ -566,18 +697,12 @@ fn on_hotkey(id: i32) {
         20 => {
             let hwnd = unsafe { GetForegroundWindow() } as isize;
             let proc = jogos::processo_da_janela(hwnd);
-            match executar_acao("prender", Some(&proc)) {
-                Ok(m) => log(&format!("atalho prender: {m}")),
-                Err(e) => log(&format!("atalho prender: {e}")),
-            }
+            acao_fora_da_interface("prender", Some(proc), false);
         }
         21 => {
             let hwnd = unsafe { GetForegroundWindow() } as isize;
             let proc = jogos::processo_da_janela(hwnd);
-            match executar_acao("soltar", Some(&proc)) {
-                Ok(m) => log(&format!("atalho soltar: {m}")),
-                Err(e) => log(&format!("atalho soltar: {e}")),
-            }
+            acao_fora_da_interface("soltar", Some(proc), false);
         }
         22 => {
             let hwnd = unsafe { GetForegroundWindow() } as isize;
@@ -764,10 +889,7 @@ unsafe fn tray_menu(hwnd: HWND) {
             }
         }
         5 => abrir_interface(),
-        10 => match video::alternar() {
-            Ok(m) => log(&format!("menu video: {m}")),
-            Err(e) => log(&format!("menu video: {e}")),
-        },
+        10 => acao_fora_da_interface("video", None, false),
         9 => {
             if let Some(url) = httpd::abrir() {
                 log(&format!("interface aberta no navegador em {url}"));
@@ -779,22 +901,8 @@ unsafe fn tray_menu(hwnd: HWND) {
             log(&format!("jogos: pausado={}", st.jogos.pausado));
             tray_update(hwnd, &st);
         }
-        7 => {
-            let mut st = state();
-            let n = st.jogos.soltar_todas();
-            log(&format!("jogos: soltou {n} janela(s)"));
-            tray_update(hwnd, &st);
-        }
-        8 => match executar_acao("preparar_civ", None) {
-            Ok(m) => {
-                log(&format!("menu ini: {m}"));
-                aviso(&m);
-            }
-            Err(e) => {
-                log(&format!("menu ini: {e}"));
-                aviso(&e);
-            }
-        },
+        7 => acao_fora_da_interface("soltar_todas", None, false),
+        8 => acao_fora_da_interface("preparar_civ", None, true),
         300..=399 => {
             let idx = (cmd - 300) as usize;
             let proc = {
@@ -802,10 +910,7 @@ unsafe fn tray_menu(hwnd: HWND) {
                 st.cfg.jogos.get(idx).map(|j| j.processo.clone())
             };
             if let Some(p) = proc {
-                match executar_acao("prender", Some(&p)) {
-                    Ok(m) => log(&format!("menu jogos: {m}")),
-                    Err(e) => log(&format!("menu jogos: {e}")),
-                }
+                acao_fora_da_interface("prender", Some(p), false);
             }
         }
         _ => {}
@@ -813,29 +918,44 @@ unsafe fn tray_menu(hwnd: HWND) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Toda mensagem atendida é sinal de vida para o vigia de congelamento.
+    bater();
     match msg {
         WM_DRAG_START => {
+            passo("arrasto: começo");
             on_drag_start(wparam as isize);
             0
         }
         WM_DRAG_END => {
+            passo("arrasto: fim");
             on_drag_end();
             0
         }
         WM_TIMER => {
+            // Tique perdido não faz falta; tique esperando ação demorada de
+            // outro thread trava a interface inteira.
+            if !state_livre() {
+                return 0;
+            }
             if wparam == TIMER_HOVER {
+                passo("tique: sobreposição");
                 on_tick();
             } else if wparam == TIMER_CFG {
+                passo("tique: configuração");
                 reload_if_changed();
+                passo("tique: .ini do jogo");
                 vigiar_ini();
             } else if wparam == TIMER_VIGIA {
-                vigiar_jogos();
+                passo("tique: vigilância dos jogos");
+                vigiar_jogos_fora_da_interface();
             } else if wparam == TIMER_PREVIA {
+                passo("tique: prévia");
                 esconder_previa();
             }
             0
         }
         WM_PREVIA => {
+            passo("prévia das zonas");
             mostrar_previa();
             0
         }
@@ -846,6 +966,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_TRAY => {
             let ev = (lparam as u32) & 0xFFFF;
             if ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU || ev == WM_LBUTTONUP {
+                passo("menu da bandeja");
                 tray_menu(hwnd);
             }
             0
@@ -854,12 +975,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // Pedido de outra instância (por exemplo, atalho com --ui quando
             // este programa já está rodando): mostra a janela, em vez de abrir
             // outra aba de navegador.
+            passo("abrindo a interface");
             abrir_interface();
             0
         }
         WM_DESTROY => {
             // saindo por qualquer caminho (Sair, encerrar sessao, taskkill amigavel):
             // devolve as janelas presas ao estilo e ao retangulo originais.
+            passo("encerrando");
             let n = state().jogos.soltar_todas();
             if n > 0 {
                 log(&format!("encerrando: soltou {n} janela(s)"));
@@ -1068,6 +1191,22 @@ fn vigiar_jogos() {
     }
 }
 
+/// A vigilância reposiciona janelas de outros programas, e uma janela que não
+/// responde segura a chamada por segundos. Fora do thread da interface, o
+/// tique seguinte passa em branco em vez de a janela do programa congelar.
+static VIGIANDO: AtomicU32 = AtomicU32::new(0);
+
+fn vigiar_jogos_fora_da_interface() {
+    if VIGIANDO.swap(1, Ordering::SeqCst) == 1 {
+        return;
+    }
+    std::thread::spawn(|| {
+        passo("vigilância: conferindo janelas");
+        vigiar_jogos();
+        VIGIANDO.store(0, Ordering::SeqCst);
+    });
+}
+
 /// Confere o ini do jogo a cada cinco passadas do timer de configuração
 /// (10 segundos) e só escreve no log quando a conclusão muda, para não
 /// transformar o arquivo num eco.
@@ -1174,6 +1313,17 @@ pub fn estado_json() -> serde_json::Value {
                     obj.insert("ini".to_string(), civ::resumo_json(j.largura, j.altura));
                 }
             }
+            // O que a janela presa ficou de fato: janela e área de jogo.
+            if let Some(h) = st.jogos.janela_presa(&j.processo) {
+                if let Some((w, hh, cw, ch)) = jogos::Jogos::medidas(h) {
+                    if let Some(obj) = v.as_object_mut() {
+                        obj.insert(
+                            "medidas".to_string(),
+                            serde_json::json!({"janela": [w, hh], "cliente": [cw, ch]}),
+                        );
+                    }
+                }
+            }
             v
         })
         .collect();
@@ -1213,6 +1363,31 @@ pub fn recarregar() {
     }
 }
 
+/// Ação pedida do menu da bandeja ou de um atalho. Mexer na janela de outro
+/// programa pode demorar (jogo ocupado, página do Opera que não responde), e
+/// essa espera não pode acontecer no thread da interface: quem espera é um
+/// thread novo, e o resultado vai para o log. `avisar` mostra a caixa de
+/// diálogo quando a pessoa pediu algo e precisa saber como terminou.
+fn acao_fora_da_interface(acao: &'static str, processo: Option<String>, avisar: bool) {
+    std::thread::spawn(move || {
+        passo("ação em segundo plano");
+        match executar_acao(acao, processo.as_deref()) {
+            Ok(m) => {
+                log(&format!("{acao}: {m}"));
+                if avisar {
+                    aviso(&m);
+                }
+            }
+            Err(e) => {
+                log(&format!("{acao}: {e}"));
+                if avisar {
+                    aviso(&e);
+                }
+            }
+        }
+    });
+}
+
 pub fn executar_acao(acao: &str, processo: Option<&str>) -> Result<String, String> {
     match acao {
         "prender" => {
@@ -1232,7 +1407,15 @@ pub fn executar_acao(acao: &str, processo: Option<&str>) -> Result<String, Strin
                 }
                 h
             };
-            Ok(format!("{p} preso (janela 0x{h:X})"))
+            // A resposta diz o que a janela ficou de verdade. A barra de título
+            // come 6 px de largura e 29 px de altura, então a área de jogo
+            // sempre fica menor que o tamanho pedido pelo perfil.
+            let medidas = jogos::Jogos::medidas(h)
+                .map(|(w, hh, cw, ch)| {
+                    format!(" em {w}x{hh} da janela, {cw}x{ch} de área de jogo")
+                })
+                .unwrap_or_default();
+            Ok(format!("{p} preso{medidas} (janela 0x{h:X})"))
         }
         "soltar" => {
             let p = processo
@@ -1518,6 +1701,11 @@ fn main() {
         }
         SetTimer(main, TIMER_CFG, 2000, None);
         SetTimer(main, TIMER_VIGIA, 1200, None);
+
+        // A partir daqui a interface tem um vigia: se ela parar de atender
+        // mensagens por mais de 4 segundos, o log diz onde parou.
+        bater();
+        vigiar_interface();
 
         {
             let mut st = state();

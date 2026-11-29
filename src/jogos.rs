@@ -220,6 +220,24 @@ impl Jogos {
             .count()
     }
 
+    /// Uma das janelas presas deste processo, para a interface poder mostrar
+    /// as medidas que a janela ficou de verdade.
+    pub fn janela_presa(&self, processo: &str) -> Option<isize> {
+        let chave = processo.to_lowercase();
+        self.pins
+            .keys()
+            .copied()
+            .find(|h| processo_da_janela(*h) == chave)
+    }
+
+    /// Tamanho da janela e da área de jogo (cliente). A diferença é a moldura:
+    /// com a barra de título sobram 6 px de largura e 29 px de altura a menos.
+    pub fn medidas(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+        let r = rect_da_janela(hwnd)?;
+        let (c, _, _, _, _) = cliente(hwnd)?;
+        Some((r.right - r.left, r.bottom - r.top, c.w, c.h))
+    }
+
     pub fn prender(
         &mut self,
         hwnd: isize,
