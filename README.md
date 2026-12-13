@@ -215,6 +215,24 @@ uma vez, então desligar o programa no meio de um salvamento não deixa mais o
 arquivo pela metade. O erro `JSON invalido` que aparecia no log depois de um
 travamento vinha justamente de um arquivo cortado.
 
+### Registro de diagnóstico
+
+Da 0.7.1 em diante, quem precisa investigar por que a sobreposição das zonas não
+apareceu pode ligar o registro detalhado. Feche o ZoneSnap, abra um terminal e
+rode:
+
+```
+set ZONESNAP_DEBUG=1
+"%LOCALAPPDATA%\Programs\ZoneSnap\zonesnap.exe"
+```
+
+A partir daí cada início e fim de arrasto, a leitura da tecla, o pedido de
+mostrar a sobreposição e o resultado dele (com tamanho, posição e se a janela
+ficou visível) vão para `%APPDATA%\ZoneSnap\zonesnap-debug.log`, com o horário em
+milissegundos na frente de cada linha. Fechar o terminal não desliga o programa:
+para voltar ao normal, feche o ZoneSnap e abra pelo atalho, sem a variável. O
+arquivo só é escrito com essa variável ligada.
+
 ## Configuração
 
 O arquivo é criado na primeira execução em `%APPDATA%\ZoneSnap\config.json`.

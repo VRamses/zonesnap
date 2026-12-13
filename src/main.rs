@@ -113,6 +113,19 @@ pub fn log(msg: &str) {
     }
 }
 
+/// Diagnóstico do arrasto: escreve em `zonesnap-debug.log` só quando a variável
+/// de ambiente ZONESNAP_DEBUG está definida. O log normal fica limpo.
+pub fn dbg(msg: &str) {
+    static LIGADO: OnceLock<bool> = OnceLock::new();
+    if !*LIGADO.get_or_init(|| std::env::var_os("ZONESNAP_DEBUG").is_some()) {
+        return;
+    }
+    let path = config::config_dir().join("zonesnap-debug.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "[{}] {msg}", agora_ms());
+    }
+}
+
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -442,7 +455,15 @@ fn encaixe_liberado(cfg: &Config) -> bool {
 
 fn on_drag_start(hwnd: isize) {
     let mut st = state();
+    let tecla = encaixe_liberado(&st.cfg);
+    dbg(&format!(
+        "inicio hwnd=0x{hwnd:X} ativo={} sobrepor={} tecla={tecla} zonas={}",
+        st.enabled,
+        st.cfg.show_overlay,
+        zones_of(&st.cfg, st.layout).len()
+    ));
     if !st.enabled || hwnd == 0 || hwnd == st.overlay.hwnd() || ignorable(hwnd) {
+        dbg("inicio: ignorado");
         return;
     }
     st.drag = hwnd;
@@ -463,6 +484,9 @@ fn on_drag_start(hwnd: isize) {
     }
     if encaixe_liberado(&st.cfg) {
         st.visible = st.overlay.show(&mon, &zones, None, gap);
+        dbg(&format!("inicio: mostrou visivel={}", st.visible));
+    } else {
+        dbg("inicio: tecla nao apertada, espera o tique");
     }
 }
 
@@ -476,6 +500,7 @@ fn on_tick() {
             st.overlay.hide();
             st.visible = false;
             st.hover = None;
+            dbg("tique: tecla solta, escondeu");
         }
         return;
     }
@@ -494,6 +519,7 @@ fn on_tick() {
         st.mon = Some(mon);
         st.hover = None;
         st.visible = st.overlay.show(&mon, &zones, None, gap);
+        dbg(&format!("tique: mostra visivel={} trocou={trocou}", st.visible));
         if !st.visible {
             return;
         }
@@ -511,6 +537,12 @@ fn on_drag_end() {
     }
     let mut st = state();
     let drag = st.drag;
+    dbg(&format!(
+        "fim hwnd=0x{drag:X} visivel={} tecla={} ativo={}",
+        st.visible,
+        encaixe_liberado(&st.cfg),
+        st.enabled
+    ));
     st.drag = 0;
     if st.visible {
         st.overlay.hide();
@@ -555,6 +587,11 @@ unsafe extern "system" fn win_event(
     if main.is_null() {
         return;
     }
+    dbg(&format!(
+        "evento {event} hwnd=0x{:X} para 0x{:X}",
+        hwnd as isize,
+        main as isize
+    ));
     PostMessageW(main, msg, hwnd as WPARAM, 0);
 }
 
@@ -972,11 +1009,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_DRAG_START => {
             passo("arrasto: começo");
+            dbg(&format!("wndproc: começo 0x{:X}", wparam as isize));
             on_drag_start(wparam as isize);
             0
         }
         WM_DRAG_END => {
             passo("arrasto: fim");
+            dbg("wndproc: fim");
             on_drag_end();
             0
         }
@@ -984,6 +1023,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // Tique perdido não faz falta; tique esperando ação demorada de
             // outro thread trava a interface inteira.
             if !state_livre() {
+                dbg("tique: pulado, trava ocupada");
                 return 0;
             }
             if wparam == TIMER_HOVER {

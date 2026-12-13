@@ -4,6 +4,7 @@
 /ui/node_modules
 /ui/dist
 /ui/captura.png
+/.tmp
 *.pdb
 .DS_Store
 

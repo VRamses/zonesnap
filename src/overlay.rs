@@ -7,9 +7,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     RGBQUAD,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, RegisterClassW, ShowWindow, UpdateLayeredWindow, ULW_ALPHA,
-    SW_HIDE, SW_SHOWNOACTIVATE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, IsWindowVisible, RegisterClassW, ShowWindow,
+    UpdateLayeredWindow, ULW_ALPHA, SW_HIDE, SW_SHOWNOACTIVATE, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const CLASS_NAME: &str = "ZoneSnapOverlay";
@@ -94,7 +94,10 @@ impl Overlay {
         let h = mon.height().max(1);
         let mut pix = match Pixmap::new(w as u32, h as u32) {
             Some(p) => p,
-            None => return false,
+            None => {
+                crate::dbg(&format!("overlay: Pixmap {w}x{h} falhou"));
+                return false;
+            }
         };
 
         for i in 0..zones.len() {
@@ -152,10 +155,12 @@ impl Overlay {
         unsafe {
             let screen = GetDC(std::ptr::null_mut());
             if screen.is_null() {
+                crate::dbg("overlay: GetDC nulo");
                 return false;
             }
             let mem = CreateCompatibleDC(screen);
             if mem.is_null() {
+                crate::dbg("overlay: CreateCompatibleDC nulo");
                 ReleaseDC(std::ptr::null_mut(), screen);
                 return false;
             }
@@ -189,6 +194,7 @@ impl Overlay {
                 0,
             );
             if dib.is_null() || bits.is_null() {
+                crate::dbg("overlay: CreateDIBSection nulo");
                 DeleteDC(mem);
                 ReleaseDC(std::ptr::null_mut(), screen);
                 return false;
@@ -237,6 +243,12 @@ impl Overlay {
                 return false;
             }
             ShowWindow(self.hwnd as HWND, SW_SHOWNOACTIVATE);
+            crate::dbg(&format!(
+                "overlay: mostrado {w}x{h} em ({},{}) visivel={}",
+                dst_pt.x,
+                dst_pt.y,
+                IsWindowVisible(self.hwnd as HWND)
+            ));
             true
         }
     }
