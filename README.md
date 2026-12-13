@@ -526,7 +526,7 @@ Para apagar tudo, saia do programa e apague `%APPDATA%\ZoneSnap` e
 | Encaixe pelo cliente da janela (Civ V) | sim | não |
 | Regravar o `.ini` do jogo | sim | não |
 | Modo vídeo (navegador sem moldura dentro da zona) | sim | não |
-| Instalação | instalador próprio de 2,4 MB, opcional, ou um `.exe` solto | instalador do PowerToys |
+| Instalação | instalador próprio de 2,5 MB, opcional, ou um `.exe` solto | instalador do PowerToys |
 | Customização do código | Rust, MIT | C++, MIT |
 
 ## Ícone
